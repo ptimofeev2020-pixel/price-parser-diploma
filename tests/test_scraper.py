@@ -31,7 +31,12 @@ class FakeBrowser:
     def open_catalog(self) -> None:
         self.opened = True
 
-    def fetch_catalog(self, max_pages=None, on_batch=None, log=None) -> list[dict]:
+    def fetch_subcategories(self, log=None) -> list[dict]:
+        return [{"title": "женские ароматы", "id": "1000000057"}]
+
+    def fetch_category_cards(
+        self, category_id, max_pages=None, on_batch=None, log=None
+    ):
         if on_batch:
             on_batch(1, 1, len(self.cards))
         return self.cards

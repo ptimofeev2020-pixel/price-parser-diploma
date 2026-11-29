@@ -12,6 +12,8 @@ CATEGORY_ID = "1000000007"
 CITY_ID = "0c5b2444-70a0-4932-980c-b4dc0d3f02b5"
 REGION_ID = CITY_ID
 CARDS_PATH = "/front/api/catalog/cards-list?locale=ru"
+CATEGORY_META_PATH = "/web/api/v3/catalog/category?locale=ru&categoryId=1000000007"
+REDIRECT_PATH = "/web/api/v3/catalog/redirect?locale=ru"
 DETAIL_PATH = (
     "/front/api/catalog/product-card/base/v3?locale=ru"
     f"&cityId={CITY_ID}&regionId={REGION_ID}&itemId={{item_id}}"
@@ -35,6 +37,14 @@ FETCH_SCRIPT = """
         const headers = window.gib.getOTTHeaders({
           url: request.path, method: request.method
         });
+        if (request.path.indexOf('/web/api') === 0) {
+          headers['plaid-platform'] = 'web';
+          headers['plaid-version'] = '1.0.0';
+          headers['plaid-store-id'] = 'ru';
+          headers['plaid-city-id'] = request.city;
+          headers['plaid-region-id'] = request.city;
+          headers['plaid-language-id'] = 'ru_RU';
+        }
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 20000);
         const options = {
@@ -134,8 +144,12 @@ class GoldAppleBrowser:
     def _raw_fetch(
         self, requests: list[dict], concurrency: int
     ) -> list[FetchResult]:
+        prepared = [
+            {**request, "city": CITY_ID}
+            for request in requests
+        ]
         raw = self.driver.execute_async_script(
-            FETCH_SCRIPT, requests, concurrency, int(self.delay * 1000)
+            FETCH_SCRIPT, prepared, concurrency, int(self.delay * 1000)
         )
         return [FetchResult(status=item["status"], text=item["text"]) for item in raw]
 
@@ -195,13 +209,53 @@ class GoldAppleBrowser:
             for index in range(len(requests))
         ]
 
-    def _list_request(self, page: int) -> dict:
-        return {
+    def fetch_subcategories(self, log=None) -> list[dict]:
+        """Возвращает подкатегории «Парфюмерии» (id + название)."""
+        result = self._fetch_many(
+            [{"path": CATEGORY_META_PATH, "method": "GET"}], 1, log=log
+        )[0]
+        payload = self._parse_json(result)
+        if not payload:
+            raise RuntimeError(f"Не удалось получить категории: {result.status}")
+
+        bubbles = [
+            bubble
+            for bubble in payload.get("bubbles") or []
+            if bubble.get("link")
+        ]
+        requests = [
+            {
+                "path": REDIRECT_PATH,
+                "method": "POST",
+                "payload": {"url": bubble["link"]},
+            }
+            for bubble in bubbles
+        ]
+        responses = self._fetch_many(requests, 1, log=log)
+
+        subcategories = []
+        for bubble, response in zip(bubbles, responses):
+            data = self._parse_json(response)
+            if data and data.get("entityId"):
+                subcategories.append(
+                    {"title": bubble["title"], "id": str(data["entityId"])}
+                )
+        return subcategories
+
+    def fetch_category_cards(
+        self,
+        category_id: str,
+        max_pages: int | None = None,
+        on_batch=None,
+        log=None,
+    ) -> list[dict]:
+        """Собирает карточки товаров одной подкатегории."""
+        request = {
             "path": CARDS_PATH,
             "method": "POST",
             "payload": {
-                "categoryId": CATEGORY_ID,
-                "pageNumber": page,
+                "categoryId": category_id,
+                "pageNumber": 1,
                 "pageSize": 24,
                 "filters": [],
                 "mode": "dynamic",
@@ -211,15 +265,10 @@ class GoldAppleBrowser:
                 "regionId": REGION_ID,
             },
         }
-
-    def fetch_catalog(
-        self, max_pages: int | None = None, on_batch=None, log=None
-    ) -> list[dict]:
-        """Собирает карточки товаров из списка категории."""
-        first = self._fetch_many([self._list_request(1)], 1, log=log)[0]
+        first = self._fetch_many([request], 1, log=log)[0]
         payload = self._parse_json(first)
         if payload is None:
-            raise RuntimeError(f"Не удалось получить список товаров: {first.status}")
+            raise RuntimeError(f"Не удалось получить товары: {first.status}")
 
         data = payload["data"]
         total = data["productCount"]
@@ -228,15 +277,24 @@ class GoldAppleBrowser:
         if max_pages is not None:
             pages = min(pages, max_pages)
 
-        cards = [card["product"] for card in data["cards"]]
+        cards = [
+            card["product"]
+            for card in data["cards"]
+            if card.get("product")
+        ]
         if on_batch:
             on_batch(1, pages, len(cards))
 
         for number in range(2, pages + 1):
-            result = self._fetch_many([self._list_request(number)], 1, log=log)[0]
+            request["payload"]["pageNumber"] = number
+            result = self._fetch_many([request], 1, log=log)[0]
             payload = self._parse_json(result)
             if payload:
-                cards.extend(card["product"] for card in payload["data"]["cards"])
+                cards.extend(
+                    card["product"]
+                    for card in payload["data"]["cards"]
+                    if card.get("product")
+                )
             if on_batch:
                 on_batch(number, pages, len(cards))
 

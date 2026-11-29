@@ -26,18 +26,29 @@ class GoldAppleScraper:
         self.log("Открываю каталог Gold Apple...")
         self.browser.open_catalog()
 
-        self.log("Собираю список товаров...")
-        cards = self.browser.fetch_catalog(
-            max_pages=max_pages,
-            on_batch=lambda page, pages, count: self.log(
-                f"  список: страница {page}/{pages}, товаров {count}"
-            ),
-            log=self.log,
-        )
-        self.log(f"Всего карточек в каталоге: {len(cards)}")
+        self.log("Получаю подкатегории...")
+        subcategories = self.browser.fetch_subcategories(log=self.log)
+        self.log(f"Подкатегорий: {len(subcategories)}")
+
+        cards_by_id: dict[str, dict] = {}
+        for number, subcategory in enumerate(subcategories, start=1):
+            self.log(f"Список {number}/{len(subcategories)}: {subcategory['title']}")
+            cards = self.browser.fetch_category_cards(
+                subcategory["id"],
+                max_pages=max_pages,
+                on_batch=lambda page, pages, count: self.log(
+                    f"  страница {page}/{pages}, всего {count}"
+                ),
+                log=self.log,
+            )
+            for card in cards:
+                cards_by_id.setdefault(str(card["itemId"]), card)
+            self.log(f"  уникальных товаров: {len(cards_by_id)}")
 
         known = self.storage.load_ids()
-        new_cards = [card for card in cards if str(card["itemId"]) not in known]
+        new_cards = [
+            card for item_id, card in cards_by_id.items() if item_id not in known
+        ]
         self.log(f"Новых товаров для загрузки: {len(new_cards)}")
 
         if new_cards:
