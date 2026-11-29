@@ -41,8 +41,8 @@ def main() -> None:
     argument_parser.add_argument(
         "--delay",
         type=float,
-        default=0.45,
-        help="Пауза между запросами в секундах (по умолчанию 0.45)",
+        default=0.6,
+        help="Пауза между запросами в секундах (по умолчанию 0.6)",
     )
     argument_parser.add_argument(
         "--headless",

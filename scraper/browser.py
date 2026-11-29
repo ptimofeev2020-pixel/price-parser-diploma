@@ -81,7 +81,7 @@ class GoldAppleBrowser:
         headless: bool = False,
         timeout: int = 90,
         session_limit: int = 250,
-        delay: float = 0.45,
+        delay: float = 0.6,
     ) -> None:
         options = Options()
         options.add_experimental_option("excludeSwitches", ["enable-automation"])
