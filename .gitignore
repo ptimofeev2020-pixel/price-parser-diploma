@@ -7,3 +7,4 @@ htmlcov/
 venv/
 data/products.jsonl
 results/
+data/collect.log
