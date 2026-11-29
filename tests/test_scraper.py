@@ -1,0 +1,90 @@
+"""Тесты оркестратора (браузер подменяется фейком)."""
+
+import json
+from pathlib import Path
+
+from scraper.scraper import GoldAppleScraper
+from scraper.storage import ProgressStorage
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def load_cards() -> list[dict]:
+    data = json.loads((FIXTURES / "cards_page.json").read_text(encoding="utf-8"))
+    return [card["product"] for card in data["data"]["cards"]]
+
+
+def load_detail() -> dict:
+    data = json.loads((FIXTURES / "detail.json").read_text(encoding="utf-8"))
+    return data["data"]
+
+
+class FakeBrowser:
+    """Подменяет Selenium-браузер для тестов."""
+
+    def __init__(self, cards: list[dict], detail: dict) -> None:
+        self.cards = cards
+        self.detail = detail
+        self.opened = False
+        self.detail_calls = 0
+
+    def open_catalog(self) -> None:
+        self.opened = True
+
+    def fetch_catalog(self, max_pages=None, on_batch=None, log=None) -> list[dict]:
+        if on_batch:
+            on_batch(1, 1, len(self.cards))
+        return self.cards
+
+    def fetch_details(self, products, concurrency=8, on_batch=None, log=None):
+        self.detail_calls += 1
+        results = [(product, self.detail) for product in products]
+        if on_batch:
+            on_batch(len(products), len(products))
+        return results
+
+
+def test_scrape_collects_products(tmp_path: Path) -> None:
+    cards = load_cards()
+    browser = FakeBrowser(cards, load_detail())
+    storage = ProgressStorage(tmp_path / "products.jsonl")
+    scraper = GoldAppleScraper(browser, storage, log=lambda *args: None)
+
+    products = scraper.scrape(max_pages=1)
+
+    assert browser.opened
+    assert len(products) == len(cards)
+    assert products[0].country == "Франция"
+    assert storage.load_ids() == {str(card["itemId"]) for card in cards}
+
+
+class FakeBrowserNoDetails(FakeBrowser):
+    """Браузер, у которого детали не загружаются."""
+
+    def fetch_details(self, products, concurrency=8, on_batch=None, log=None):
+        self.detail_calls += 1
+        return [(product, None) for product in products]
+
+
+def test_scrape_skips_missing_details(tmp_path: Path) -> None:
+    browser = FakeBrowserNoDetails(load_cards(), load_detail())
+    storage = ProgressStorage(tmp_path / "products.jsonl")
+    scraper = GoldAppleScraper(browser, storage, log=lambda *args: None)
+
+    products = scraper.scrape(max_pages=1)
+
+    assert products == []
+    assert storage.load_ids() == set()
+
+
+def test_scrape_skips_known_products(tmp_path: Path) -> None:
+    cards = load_cards()
+    browser = FakeBrowser(cards, load_detail())
+    storage = ProgressStorage(tmp_path / "products.jsonl")
+    scraper = GoldAppleScraper(browser, storage, log=lambda *args: None)
+
+    scraper.scrape(max_pages=1)
+    first_calls = browser.detail_calls
+    scraper.scrape(max_pages=1)
+
+    assert browser.detail_calls == first_calls

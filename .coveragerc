@@ -1,0 +1,9 @@
+[run]
+source = scraper
+omit =
+    scraper/browser.py
+    scraper/__init__.py
+
+[report]
+show_missing = True
+skip_covered = False

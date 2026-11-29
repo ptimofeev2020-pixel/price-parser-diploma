@@ -1,111 +1,101 @@
-"""Основная логика парсинга каталога."""
+"""Разбор данных Gold Apple: регулярные выражения и очистка HTML."""
 
+import html
 import re
-import time
-from urllib.parse import urljoin
-
-import requests
-from bs4 import BeautifulSoup
 
 from .models import Product
 
-BASE_URL = "https://books.toscrape.com/"
-CATALOG_URL = "https://books.toscrape.com/catalogue/page-1.html"
-
-# Соответствие названий рейтинга в HTML и чисел
-RATING_MAP = {
-    "One": 1,
-    "Two": 2,
-    "Three": 3,
-    "Four": 4,
-    "Five": 5,
-}
+TAG_RE = re.compile(r"<[^>]+>")
+SPACES_RE = re.compile(r"\s+")
+COUNTRY_RE = re.compile(
+    r"страна\s+происхождения\s*</strong>\s*<br\s*/?>\s*([^<]+)", re.IGNORECASE
+)
+ARTICLE_RE = re.compile(r"артикул:\s*(\d+)", re.IGNORECASE)
+USAGE_TITLES = ("применение", "способ применения")
 
 
-class StoreParser:
-    """Загружает страницы магазина и извлекает товары."""
+def clean_html(value: str) -> str:
+    """Убирает теги и лишние пробелы, раскодирует HTML-сущности."""
+    if not value:
+        return ""
+    text = TAG_RE.sub(" ", value)
+    text = html.unescape(text)
+    return SPACES_RE.sub(" ", text).strip()
 
-    def __init__(self, base_url: str = BASE_URL, delay: float = 0.5) -> None:
-        self.base_url = base_url
-        self.delay = delay
-        self.session = requests.Session()
-        # Представляемся обычным браузером — вежливость к сайту
-        self.session.headers.update(
-            {"User-Agent": "Mozilla/5.0 (educational scraping project)"}
-        )
 
-    def _get_soup(self, url: str) -> BeautifulSoup:
-        """Скачивает страницу и возвращает разобранный HTML."""
-        response = self.session.get(url, timeout=10)
-        response.raise_for_status()
-        response.encoding = "utf-8"
-        return BeautifulSoup(response.text, "html.parser")
+def find_section(detail: dict, titles: tuple[str, ...]) -> str:
+    """Возвращает HTML-контент секции, чей заголовок совпадает с titles."""
+    for section in detail.get("productDescription") or []:
+        title = (section.get("text") or "").strip().lower()
+        if title in titles:
+            return section.get("content") or ""
+    return ""
 
-    @staticmethod
-    def _parse_price(text: str) -> float:
-        """Превращает '£51.77' в число 51.77.
 
-        Поддерживает разные форматы: '1,234.50' и '1.234,50'.
-        """
-        cleaned = re.sub(r"[^\d.,]", "", text)
+def extract_description(detail: dict) -> str:
+    """Описание товара (секция «Описание»)."""
+    return clean_html(find_section(detail, ("описание",)))
 
-        if "," in cleaned and "." in cleaned:
-            # Оба разделителя: тот, что правее, — десятичный
-            if cleaned.rfind(",") > cleaned.rfind("."):
-                cleaned = cleaned.replace(".", "").replace(",", ".")
-            else:
-                cleaned = cleaned.replace(",", "")
-        else:
-            cleaned = cleaned.replace(",", ".")
 
-        return float(cleaned)
+def extract_usage(detail: dict) -> str:
+    """Инструкция по применению."""
+    return clean_html(find_section(detail, USAGE_TITLES))
 
-    @staticmethod
-    def _parse_rating(classes: list[str]) -> int:
-        """Достаёт число из классов вида ['star-rating', 'Three']."""
-        for name in classes:
-            if name in RATING_MAP:
-                return RATING_MAP[name]
-        return 0
 
-    def parse_page(self, url: str) -> tuple[list[Product], str | None]:
-        """Разбирает одну страницу каталога.
+def extract_country(detail: dict) -> str:
+    """Страна-производитель из блока «Информация и документы»."""
+    for section in detail.get("productDescription") or []:
+        content = section.get("content") or ""
+        match = COUNTRY_RE.search(content)
+        if match:
+            return clean_html(match.group(1))
+    return ""
 
-        Возвращает список товаров и ссылку на следующую страницу
-        (или None, если страниц больше нет).
-        """
-        soup = self._get_soup(url)
-        products: list[Product] = []
 
-        for card in soup.select("article.product_pod"):
-            title = card.h3.a["title"]
-            price = self._parse_price(card.select_one("p.price_color").get_text())
-            rating = self._parse_rating(card.select_one("p.star-rating")["class"])
-            link = urljoin(url, card.h3.a["href"])
-            products.append(Product(title=title, price=price, rating=rating, url=link))
+def extract_article(detail: dict) -> str:
+    """Артикул товара (регулярное выражение по подзаголовку описания)."""
+    for section in detail.get("productDescription") or []:
+        subtitle = section.get("subtitle") or ""
+        match = ARTICLE_RE.search(subtitle)
+        if match:
+            return match.group(1)
+    return str(detail.get("itemId", ""))
 
-        next_link = soup.select_one("li.next a")
-        next_url = urljoin(url, next_link["href"]) if next_link else None
-        return products, next_url
 
-    def parse_catalog(self, max_pages: int | None = None) -> list[Product]:
-        """Проходит по каталогу и собирает все товары."""
-        url: str | None = CATALOG_URL
-        all_products: list[Product] = []
-        page = 1
+def parse_price(card: dict) -> float:
+    """Цена товара (актуальная) из карточки списка."""
+    price = card.get("price") or {}
+    actual = price.get("actual") or price.get("regular") or {}
+    amount = actual.get("amount") or 0
+    denominator = actual.get("denominator") or 1
+    return round(amount / denominator, 2)
 
-        while url and (max_pages is None or page <= max_pages):
-            try:
-                products, next_url = self.parse_page(url)
-            except requests.RequestException as error:
-                print(f"Ошибка на странице {page}: {error}")
-                break
 
-            all_products.extend(products)
-            print(f"Страница {page}: найдено {len(products)} товаров")
+def parse_rating(card: dict) -> float | None:
+    """Рейтинг пользователей из карточки списка."""
+    reviews = card.get("reviews") or {}
+    rating = reviews.get("rating")
+    return float(rating) if rating is not None else None
 
-            url = next_url
-            page += 1
-            time.sleep(self.delay)
 
-        return all_products
+def build_product(
+    card: dict, detail: dict, base_url: str = "https://goldapple.ru"
+) -> Product:
+    """Собирает итоговый товар из карточки списка и детальной карточки."""
+    brand = (card.get("brand") or "").strip()
+    name = (card.get("name") or "").strip()
+    full_name = SPACES_RE.sub(" ", f"{brand} {name}").strip()
+
+    url = card.get("url") or ""
+    if url.startswith("/"):
+        url = base_url + url
+
+    return Product(
+        url=url,
+        name=full_name,
+        price=parse_price(card),
+        rating=parse_rating(card),
+        description=extract_description(detail),
+        usage=extract_usage(detail),
+        country=extract_country(detail),
+    )

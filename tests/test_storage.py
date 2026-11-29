@@ -1,0 +1,50 @@
+"""Тесты сохранения данных."""
+
+from pathlib import Path
+
+from scraper.models import Product
+from scraper.storage import CSV_HEADER, ProgressStorage, save_csv
+
+
+def make_product() -> Product:
+    return Product(
+        url="https://goldapple.ru/1-test",
+        name="Brand test",
+        price=1234.5,
+        rating=4.5,
+        description="Описание",
+        usage="Применение",
+        country="Франция",
+    )
+
+
+def test_save_csv(tmp_path: Path) -> None:
+    path = save_csv([make_product()], tmp_path / "out.csv")
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+
+    assert lines[0] == ";".join(CSV_HEADER)
+    assert "https://goldapple.ru/1-test" in lines[1]
+    assert "1234.50" in lines[1]
+    assert "Франция" in lines[1]
+
+
+def test_progress_storage(tmp_path: Path) -> None:
+    storage = ProgressStorage(tmp_path / "products.jsonl")
+    assert storage.load() == []
+    assert storage.load_ids() == set()
+
+    storage.append(make_product(), "123")
+
+    products = storage.load()
+    assert len(products) == 1
+    assert products[0].name == "Brand test"
+    assert storage.load_ids() == {"123"}
+
+
+def test_progress_storage_skips_blank_lines(tmp_path: Path) -> None:
+    path = tmp_path / "products.jsonl"
+    path.write_text("\n\n", encoding="utf-8")
+    storage = ProgressStorage(path)
+
+    assert storage.load() == []
+    assert storage.load_ids() == set()

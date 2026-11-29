@@ -1,64 +1,70 @@
-"""Точка входа: запуск парсера из командной строки."""
+"""Точка входа: сбор товаров Gold Apple в CSV."""
 
 import argparse
 import sys
-from datetime import datetime
 
-from scraper.filters import filter_products, sort_products
-from scraper.parser import StoreParser
-from scraper.report import print_report
-from scraper.storage import save_to_csv
+from scraper.browser import GoldAppleBrowser
+from scraper.scraper import GoldAppleScraper
+from scraper.storage import ProgressStorage, save_csv
 
-# Чтобы русский текст и символы (★) корректно печатались в консоли Windows
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 
 def main() -> None:
-    """Разбирает аргументы командной строки и запускает сбор данных."""
+    """Разбирает аргументы и запускает сбор."""
     argument_parser = argparse.ArgumentParser(
-        description="Парсер каталога книжного магазина (учебный проект)"
+        description="Парсер раздела «Парфюмерия» Gold Apple"
     )
     argument_parser.add_argument(
         "--pages",
         type=int,
-        default=5,
-        help="Сколько страниц каталога обработать (по умолчанию 5)",
-    )
-    argument_parser.add_argument(
-        "--min-price",
-        type=float,
         default=None,
-        help="Показывать товары не дешевле указанной цены",
+        help="Сколько страниц каталога обработать (по умолчанию — все)",
     )
     argument_parser.add_argument(
-        "--min-rating",
+        "--csv",
+        default="data/goldapple_parfum.csv",
+        help="Путь к итоговому CSV",
+    )
+    argument_parser.add_argument(
+        "--data",
+        default="data/products.jsonl",
+        help="Файл журнала прогресса",
+    )
+    argument_parser.add_argument(
+        "--concurrency",
         type=int,
-        choices=range(1, 6),
-        default=None,
-        help="Показывать товары с рейтингом не ниже указанного (1-5)",
+        default=2,
+        help="Параллельных запросов деталей (по умолчанию 2)",
     )
     argument_parser.add_argument(
-        "--sort",
-        choices=["price", "-price", "rating"],
-        default=None,
-        help="Сортировка: price (дешёвые), -price (дорогие), rating",
+        "--delay",
+        type=float,
+        default=0.45,
+        help="Пауза между запросами в секундах (по умолчанию 0.45)",
+    )
+    argument_parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="Запустить браузер без окна",
     )
     args = argument_parser.parse_args()
 
-    parser = StoreParser()
-    products = parser.parse_catalog(max_pages=args.pages)
+    storage = ProgressStorage(args.data)
+    browser = GoldAppleBrowser(headless=args.headless, delay=args.delay)
+    try:
+        scraper = GoldAppleScraper(
+            browser=browser,
+            storage=storage,
+            concurrency=args.concurrency,
+        )
+        products = scraper.scrape(max_pages=args.pages)
+    finally:
+        browser.close()
 
-    products = filter_products(
-        products, min_price=args.min_price, min_rating=args.min_rating
-    )
-    products = sort_products(products, args.sort)
-
-    filename = f"results/books_{datetime.now():%Y-%m-%d_%H-%M}.csv"
-    path = save_to_csv(products, filename)
-    print(f"\nСохранено в {path}")
-
-    print_report(products)
+    path = save_csv(products, args.csv)
+    print(f"\nГотово: {len(products)} товаров в {path}")
 
 
 if __name__ == "__main__":
