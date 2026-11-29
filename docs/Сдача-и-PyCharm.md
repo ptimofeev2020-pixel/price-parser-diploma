@@ -39,7 +39,7 @@ py -3.13 main.py               # весь каталог (18 000+ товаров
 py -3.13 -m pytest --cov --cov-report=term-missing
 ```
 
-Ожидаемо: **22 passed, TOTAL 100%**.
+Ожидаемо: **25 passed, TOTAL 100%**.
 
 ## Часть 4. GitHub и pull request
 

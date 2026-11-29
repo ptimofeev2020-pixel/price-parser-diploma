@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from scraper.models import Product
-from scraper.storage import CSV_HEADER, ProgressStorage, save_csv
+from scraper.storage import CardCache, CSV_HEADER, ProgressStorage, save_csv
 
 
 def make_product() -> Product:
@@ -48,3 +48,13 @@ def test_progress_storage_skips_blank_lines(tmp_path: Path) -> None:
 
     assert storage.load() == []
     assert storage.load_ids() == set()
+
+
+def test_card_cache(tmp_path: Path) -> None:
+    cache = CardCache(tmp_path / "cards.jsonl")
+    assert cache.load() == []
+
+    cards = [{"itemId": "1", "name": "A"}, {"itemId": "2", "name": "B"}]
+    cache.save(cards)
+
+    assert cache.load() == cards

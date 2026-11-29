@@ -5,10 +5,12 @@ import sys
 
 from scraper.browser import GoldAppleBrowser
 from scraper.scraper import GoldAppleScraper
-from scraper.storage import ProgressStorage, save_csv
+from scraper.storage import CardCache, ProgressStorage, save_csv
 
 if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stdout.reconfigure(
+        encoding="utf-8", errors="replace", line_buffering=True
+    )
 
 
 def main() -> None:
@@ -49,15 +51,22 @@ def main() -> None:
         action="store_true",
         help="Запустить браузер без окна",
     )
+    argument_parser.add_argument(
+        "--refresh-lists",
+        action="store_true",
+        help="Заново собрать списки, игнорируя кэш карточек",
+    )
     args = argument_parser.parse_args()
 
     storage = ProgressStorage(args.data)
+    card_cache = None if args.refresh_lists else CardCache("data/cards.jsonl")
     browser = GoldAppleBrowser(headless=args.headless, delay=args.delay)
     try:
         scraper = GoldAppleScraper(
             browser=browser,
             storage=storage,
             concurrency=args.concurrency,
+            card_cache=card_cache,
         )
         products = scraper.scrape(max_pages=args.pages)
     finally:

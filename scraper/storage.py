@@ -31,6 +31,32 @@ def save_csv(products: list[Product], path: str | Path) -> Path:
     return path
 
 
+class CardCache:
+    """Кэш карточек списка: экономит время при повторных запусках."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+
+    def load(self) -> list[dict]:
+        """Читает сохранённые карточки."""
+        if not self.path.exists():
+            return []
+        cards = []
+        with self.path.open(encoding="utf-8") as file:
+            for line in file:
+                line = line.strip()
+                if line:
+                    cards.append(json.loads(line))
+        return cards
+
+    def save(self, cards: list[dict]) -> None:
+        """Сохраняет карточки."""
+        with self.path.open("w", encoding="utf-8") as file:
+            for card in cards:
+                file.write(json.dumps(card, ensure_ascii=False) + "\n")
+
+
 class ProgressStorage:
     """Журнал собранных товаров: позволяет продолжить сбор после сбоя."""
 

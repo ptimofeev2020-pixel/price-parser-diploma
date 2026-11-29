@@ -3,7 +3,7 @@
 from .browser import GoldAppleBrowser
 from .models import Product
 from .parser import build_product
-from .storage import ProgressStorage
+from .storage import CardCache, ProgressStorage
 
 
 class GoldAppleScraper:
@@ -15,24 +15,24 @@ class GoldAppleScraper:
         storage: ProgressStorage,
         concurrency: int = 8,
         log=print,
+        card_cache: CardCache | None = None,
     ) -> None:
         self.browser = browser
         self.storage = storage
         self.concurrency = concurrency
         self.log = log
+        self.card_cache = card_cache
 
-    def scrape(self, max_pages: int | None = None) -> list[Product]:
-        """Собирает каталог, догружает детали и возвращает все товары."""
-        self.log("Открываю каталог Gold Apple...")
-        self.browser.open_catalog()
-
-        self.log("Получаю подкатегории...")
+    def _fetch_all_cards(self, max_pages: int | None) -> dict[str, dict]:
+        """Обходит все подкатегории и возвращает карточки без дублей."""
         subcategories = self.browser.fetch_subcategories(log=self.log)
         self.log(f"Подкатегорий: {len(subcategories)}")
 
         cards_by_id: dict[str, dict] = {}
         for number, subcategory in enumerate(subcategories, start=1):
-            self.log(f"Список {number}/{len(subcategories)}: {subcategory['title']}")
+            self.log(
+                f"Список {number}/{len(subcategories)}: {subcategory['title']}"
+            )
             cards = self.browser.fetch_category_cards(
                 subcategory["id"],
                 max_pages=max_pages,
@@ -44,6 +44,22 @@ class GoldAppleScraper:
             for card in cards:
                 cards_by_id.setdefault(str(card["itemId"]), card)
             self.log(f"  уникальных товаров: {len(cards_by_id)}")
+        return cards_by_id
+
+    def scrape(self, max_pages: int | None = None) -> list[Product]:
+        """Собирает каталог, догружает детали и возвращает все товары."""
+        self.log("Открываю каталог Gold Apple...")
+        self.browser.open_catalog()
+
+        self.log("Получаю подкатегории...")
+        cached = self.card_cache.load() if self.card_cache else []
+        if cached:
+            self.log(f"Использую кэш карточек: {len(cached)}")
+            cards_by_id = {str(card["itemId"]): card for card in cached}
+        else:
+            cards_by_id = self._fetch_all_cards(max_pages)
+            if self.card_cache:
+                self.card_cache.save(list(cards_by_id.values()))
 
         known = self.storage.load_ids()
         new_cards = [
