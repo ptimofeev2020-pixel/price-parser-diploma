@@ -37,8 +37,10 @@ class FakeBrowser:
         return [{"title": "женские ароматы", "id": "1000000057"}]
 
     def fetch_category_cards(
-        self, category_id, max_pages=None, on_batch=None, log=None
+        self, category_id, max_pages=None, on_batch=None, log=None, on_page=None
     ):
+        if on_page:
+            on_page(self.cards)
         if on_batch:
             on_batch(1, 1, len(self.cards))
         return self.cards

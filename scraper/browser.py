@@ -93,13 +93,22 @@ class GoldAppleBrowser:
         session_limit: int = 250,
         delay: float = 0.6,
     ) -> None:
+        self.headless = headless
+        self.timeout = timeout
+        self.session_limit = session_limit
+        self.delay = delay
+        self.requests_done = 0
+        self._create_driver()
+
+    def _create_driver(self) -> None:
+        """Создаёт новый экземпляр Chrome (свежий профиль)."""
         options = Options()
         options.add_experimental_option("excludeSwitches", ["enable-automation"])
         options.add_experimental_option("useAutomationExtension", False)
         options.add_argument("--disable-blink-features=AutomationControlled")
         options.add_argument("--window-size=1366,900")
         options.add_argument("--lang=ru-RU")
-        if headless:
+        if self.headless:
             options.add_argument("--headless=new")
 
         self.driver = webdriver.Chrome(options=options)
@@ -107,10 +116,16 @@ class GoldAppleBrowser:
         self.driver.execute_cdp_cmd(
             "Page.addScriptToEvaluateOnNewDocument", {"source": script}
         )
-        self.timeout = timeout
-        self.session_limit = session_limit
-        self.delay = delay
-        self.requests_done = 0
+
+    def restart(self) -> None:
+        """Полностью перезапускает браузер и проходит проверку заново."""
+        try:
+            self.driver.quit()
+        except Exception:
+            pass
+        time.sleep(5)
+        self._create_driver()
+        self.open_catalog()
 
     def open_catalog(self) -> None:
         """Открывает каталог и ждёт прохождения проверки устройства."""
@@ -126,7 +141,7 @@ class GoldAppleBrowser:
         raise RuntimeError("Не удалось пройти анти-бот проверку Gold Apple")
 
     def refresh_session(self, attempts: int = 3) -> None:
-        """Перезагружает страницу и получает новую сессию GIB."""
+        """Перезагружает страницу, при неудаче перезапускает браузер."""
         last_error: Exception | None = None
         for attempt in range(attempts):
             try:
@@ -135,7 +150,13 @@ class GoldAppleBrowser:
             except RuntimeError as error:
                 last_error = error
                 time.sleep(20 * (attempt + 1))
-        raise RuntimeError(f"Не удалось обновить сессию: {last_error}")
+
+        try:
+            self.restart()
+        except Exception as error:
+            raise RuntimeError(
+                f"Не удалось обновить сессию: {last_error}; {error}"
+            ) from error
 
     def close(self) -> None:
         """Закрывает браузер."""
@@ -244,6 +265,7 @@ class GoldAppleBrowser:
         max_pages: int | None = None,
         on_batch=None,
         log=None,
+        on_page=None,
     ) -> list[dict]:
         """Собирает карточки товаров одной подкатегории."""
         request = {
@@ -278,6 +300,8 @@ class GoldAppleBrowser:
             for card in data["cards"]
             if card.get("product")
         ]
+        if on_page:
+            on_page(cards)
         if on_batch:
             on_batch(1, pages, len(cards))
 
@@ -286,11 +310,14 @@ class GoldAppleBrowser:
             result = self._fetch_many([request], 1, log=log)[0]
             payload = self._parse_json(result)
             if payload:
-                cards.extend(
+                page_cards = [
                     card["product"]
                     for card in payload["data"]["cards"]
                     if card.get("product")
-                )
+                ]
+                cards.extend(page_cards)
+                if on_page:
+                    on_page(page_cards)
             if on_batch:
                 on_batch(number, pages, len(cards))
 

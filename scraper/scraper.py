@@ -47,14 +47,19 @@ class GoldAppleScraper:
                     f"  страница {page}/{pages}, всего {count}"
                 ),
                 log=self.log,
+                on_page=self._cache_cards,
             )
             for card in cards:
                 cards_by_id.setdefault(str(card["itemId"]), card)
             if self.card_cache:
-                self.card_cache.append(cards)
                 self.card_cache.mark_completed(subcategory["id"])
             self.log(f"  уникальных товаров: {len(cards_by_id)}")
         return cards_by_id
+
+    def _cache_cards(self, cards: list[dict]) -> None:
+        """Сохраняет карточки страницы сразу после загрузки."""
+        if self.card_cache and cards:
+            self.card_cache.append(cards)
 
     def scrape(self, max_pages: int | None = None) -> list[Product]:
         """Собирает каталог, догружает детали и возвращает все товары."""
