@@ -32,11 +32,31 @@ def save_csv(products: list[Product], path: str | Path) -> Path:
 
 
 class CardCache:
-    """Кэш карточек списка: экономит время при повторных запусках."""
+    """Кэш карточек списка + отметки собранных подкатегорий."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, state_path: str | Path | None = None) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.state_path = (
+            Path(state_path) if state_path else self.path.with_name("cards_state.json")
+        )
+
+    def load_completed(self) -> set[str]:
+        """ID подкатегорий, которые уже собраны полностью."""
+        if not self.state_path.exists():
+            return set()
+        try:
+            return set(json.loads(self.state_path.read_text(encoding="utf-8")))
+        except (ValueError, OSError):
+            return set()
+
+    def mark_completed(self, category_id: str) -> None:
+        """Отмечает подкатегорию как полностью собранную."""
+        completed = self.load_completed()
+        completed.add(str(category_id))
+        self.state_path.write_text(
+            json.dumps(sorted(completed), ensure_ascii=False), encoding="utf-8"
+        )
 
     def load(self) -> list[dict]:
         """Читает сохранённые карточки."""
@@ -53,6 +73,12 @@ class CardCache:
     def save(self, cards: list[dict]) -> None:
         """Сохраняет карточки."""
         with self.path.open("w", encoding="utf-8") as file:
+            for card in cards:
+                file.write(json.dumps(card, ensure_ascii=False) + "\n")
+
+    def append(self, cards: list[dict]) -> None:
+        """Добавляет карточки к кэшу (по мере обхода подкатегорий)."""
+        with self.path.open("a", encoding="utf-8") as file:
             for card in cards:
                 file.write(json.dumps(card, ensure_ascii=False) + "\n")
 

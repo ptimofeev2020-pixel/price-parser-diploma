@@ -1,13 +1,13 @@
-# Полный сбор Gold Apple с автоповторами (запускается отдельным процессом).
+# Полный сбор Gold Apple с автоповторами (отдельный процесс).
 $env:PYTHONIOENCODING = "utf-8"
 Set-Location "C:\Users\Professional\Documents\Проект по умолчанию\price-parser"
 
-$log = "data\collect.log"
+$log = "data\collect2.log"
 $maxAttempts = 6
 
 for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
     "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] Попытка $attempt" | Out-File $log -Append -Encoding utf8
-    py -3.13 main.py *>> $log
+    py -3.13 main.py --concurrency 4 *>> $log
 
     $count = 0
     if (Test-Path "data\goldapple_parfum.csv") {
@@ -19,5 +19,7 @@ for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
         "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] ГОТОВО" | Out-File $log -Append -Encoding utf8
         break
     }
-    Start-Sleep -Seconds 300
+    if ($attempt -lt $maxAttempts) {
+        Start-Sleep -Seconds 120
+    }
 }

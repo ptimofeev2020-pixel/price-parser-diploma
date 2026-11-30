@@ -53,8 +53,17 @@ def test_progress_storage_skips_blank_lines(tmp_path: Path) -> None:
 def test_card_cache(tmp_path: Path) -> None:
     cache = CardCache(tmp_path / "cards.jsonl")
     assert cache.load() == []
+    assert cache.load_completed() == set()
 
     cards = [{"itemId": "1", "name": "A"}, {"itemId": "2", "name": "B"}]
     cache.save(cards)
+    cache.mark_completed("1000000057")
 
     assert cache.load() == cards
+    assert cache.load_completed() == {"1000000057"}
+
+
+def test_card_cache_broken_state(tmp_path: Path) -> None:
+    cache = CardCache(tmp_path / "cards.jsonl")
+    cache.state_path.write_text("не json", encoding="utf-8")
+    assert cache.load_completed() == set()

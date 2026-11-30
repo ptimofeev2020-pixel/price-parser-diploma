@@ -56,9 +56,20 @@ def main() -> None:
         action="store_true",
         help="Заново собрать списки, игнорируя кэш карточек",
     )
+    argument_parser.add_argument(
+        "--export-only",
+        action="store_true",
+        help="Только пересобрать CSV из журнала прогресса",
+    )
     args = argument_parser.parse_args()
 
     storage = ProgressStorage(args.data)
+    if args.export_only:
+        products = storage.load()
+        path = save_csv(products, args.csv)
+        print(f"Экспортировано {len(products)} товаров в {path}")
+        return
+
     card_cache = None if args.refresh_lists else CardCache("data/cards.jsonl")
     browser = GoldAppleBrowser(headless=args.headless, delay=args.delay)
     try:

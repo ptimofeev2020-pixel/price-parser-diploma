@@ -161,34 +161,27 @@ class GoldAppleBrowser:
         log=None,
     ) -> list[FetchResult]:
         """Выполняет запросы с обновлением сессии и повторами при 403."""
-        results: dict[int, FetchResult] = {}
+        results: list[FetchResult | None] = [None] * len(requests)
         pending = list(enumerate(requests))
 
         for attempt in range(retries + 1):
             if not pending:
                 break
 
-            position = 0
-            while position < len(pending):
-                space = max(1, self.session_limit - self.requests_done)
-                chunk = pending[position:position + space]
-                position += len(chunk)
+            failed: list[tuple[int, dict]] = []
+            step = max(1, self.session_limit)
+            for start in range(0, len(pending), step):
+                chunk = pending[start:start + step]
+                responses = self._raw_fetch(
+                    [request for _, request in chunk], concurrency
+                )
+                self.requests_done += len(chunk)
 
-                batch = [request for _, request in chunk]
-                responses = self._raw_fetch(batch, concurrency)
-                self.requests_done += len(batch)
-
-                retry: list[tuple[int, dict]] = []
                 for (index, request), response in zip(chunk, responses):
                     if response.status == 200:
                         results[index] = response
                     else:
-                        retry.append((index, request))
-
-                pending = pending[:position - len(chunk)] + retry + pending[position:]
-
-                if retry and log:
-                    log(f"  ошибок в пачке: {len(retry)} (код {responses[0].status})")
+                        failed.append((index, request))
 
                 if self.requests_done >= self.session_limit:
                     if log:
@@ -196,7 +189,10 @@ class GoldAppleBrowser:
                     time.sleep(2)
                     self.refresh_session()
 
-            if pending:
+            pending = failed
+            if pending and attempt < retries:
+                if log:
+                    log(f"  ошибок: {len(pending)}, повторная попытка...")
                 time.sleep(15 * (attempt + 1))
                 try:
                     self.refresh_session()
@@ -205,8 +201,8 @@ class GoldAppleBrowser:
                         log(f"  не удалось обновить сессию: {error}")
 
         return [
-            results.get(index, FetchResult(status=0, text=""))
-            for index in range(len(requests))
+            result or FetchResult(status=0, text="")
+            for result in results
         ]
 
     def fetch_subcategories(self, log=None) -> list[dict]:
@@ -306,6 +302,7 @@ class GoldAppleBrowser:
         concurrency: int = 2,
         on_batch=None,
         log=None,
+        on_item=None,
     ) -> list[tuple[dict, dict | None]]:
         """Загружает детальные карточки товаров."""
         results: list[tuple[dict, dict | None]] = []
@@ -320,7 +317,10 @@ class GoldAppleBrowser:
             responses = self._fetch_many(requests, concurrency, log=log)
             for item, response in zip(batch, responses):
                 payload = self._parse_json(response)
-                results.append((item, payload["data"] if payload else None))
+                detail = payload["data"] if payload else None
+                results.append((item, detail))
+                if on_item:
+                    on_item(item, detail)
             if on_batch:
                 on_batch(min(start + batch_size, len(products)), len(products))
 

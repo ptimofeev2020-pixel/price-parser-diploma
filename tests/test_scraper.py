@@ -43,9 +43,14 @@ class FakeBrowser:
             on_batch(1, 1, len(self.cards))
         return self.cards
 
-    def fetch_details(self, products, concurrency=8, on_batch=None, log=None):
+    def fetch_details(
+        self, products, concurrency=8, on_batch=None, log=None, on_item=None
+    ):
         self.detail_calls += 1
         results = [(product, self.detail) for product in products]
+        if on_item:
+            for product, detail in results:
+                on_item(product, detail)
         if on_batch:
             on_batch(len(products), len(products))
         return results
@@ -68,9 +73,15 @@ def test_scrape_collects_products(tmp_path: Path) -> None:
 class FakeBrowserNoDetails(FakeBrowser):
     """Браузер, у которого детали не загружаются."""
 
-    def fetch_details(self, products, concurrency=8, on_batch=None, log=None):
+    def fetch_details(
+        self, products, concurrency=8, on_batch=None, log=None, on_item=None
+    ):
         self.detail_calls += 1
-        return [(product, None) for product in products]
+        results = [(product, None) for product in products]
+        if on_item:
+            for product, detail in results:
+                on_item(product, detail)
+        return results
 
 
 def test_scrape_skips_missing_details(tmp_path: Path) -> None:
@@ -104,13 +115,14 @@ def test_scrape_uses_cache_without_fetching(tmp_path: Path) -> None:
     storage = ProgressStorage(tmp_path / "products.jsonl")
     cache = CardCache(tmp_path / "cards.jsonl")
     cache.save(cards)
+    cache.mark_completed("1000000057")
     scraper = GoldAppleScraper(
         browser, storage, log=lambda *args: None, card_cache=cache
     )
 
     products = scraper.scrape(max_pages=1)
 
-    assert browser.subcategory_calls == 0
+    assert browser.subcategory_calls == 1
     assert len(products) == len(cards)
 
 

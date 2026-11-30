@@ -8,3 +8,5 @@ venv/
 data/products.jsonl
 results/
 data/collect.log
+data/cards.jsonl
+data/cards_state.json

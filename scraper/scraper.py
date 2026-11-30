@@ -29,7 +29,14 @@ class GoldAppleScraper:
         self.log(f"Подкатегорий: {len(subcategories)}")
 
         cards_by_id: dict[str, dict] = {}
+        completed = self.card_cache.load_completed() if self.card_cache else set()
         for number, subcategory in enumerate(subcategories, start=1):
+            if subcategory["id"] in completed:
+                self.log(
+                    f"Список {number}/{len(subcategories)}: "
+                    f"{subcategory['title']} — уже собран"
+                )
+                continue
             self.log(
                 f"Список {number}/{len(subcategories)}: {subcategory['title']}"
             )
@@ -43,6 +50,9 @@ class GoldAppleScraper:
             )
             for card in cards:
                 cards_by_id.setdefault(str(card["itemId"]), card)
+            if self.card_cache:
+                self.card_cache.append(cards)
+                self.card_cache.mark_completed(subcategory["id"])
             self.log(f"  уникальных товаров: {len(cards_by_id)}")
         return cards_by_id
 
@@ -51,15 +61,15 @@ class GoldAppleScraper:
         self.log("Открываю каталог Gold Apple...")
         self.browser.open_catalog()
 
-        self.log("Получаю подкатегории...")
+        cards_by_id: dict[str, dict] = {}
         cached = self.card_cache.load() if self.card_cache else []
         if cached:
-            self.log(f"Использую кэш карточек: {len(cached)}")
+            self.log(f"В кэше карточек: {len(cached)}")
             cards_by_id = {str(card["itemId"]): card for card in cached}
-        else:
-            cards_by_id = self._fetch_all_cards(max_pages)
-            if self.card_cache:
-                self.card_cache.save(list(cards_by_id.values()))
+
+        fetched = self._fetch_all_cards(max_pages)
+        for item_id, card in fetched.items():
+            cards_by_id.setdefault(item_id, card)
 
         known = self.storage.load_ids()
         new_cards = [
@@ -68,19 +78,21 @@ class GoldAppleScraper:
         self.log(f"Новых товаров для загрузки: {len(new_cards)}")
 
         if new_cards:
-            details = self.browser.fetch_details(
+            self.browser.fetch_details(
                 new_cards,
                 concurrency=self.concurrency,
                 on_batch=lambda done, total: self.log(
                     f"  детали: {done}/{total}"
                 ),
                 log=self.log,
+                on_item=self._save_detail,
             )
-            for card, detail in details:
-                if not detail:
-                    self.log(f"  пропуск {card['itemId']}: нет деталей")
-                    continue
-                product = build_product(card, detail)
-                self.storage.append(product, str(card["itemId"]))
 
         return self.storage.load()
+
+    def _save_detail(self, card: dict, detail: dict | None) -> None:
+        """Сохраняет один товар сразу после загрузки деталей."""
+        if not detail:
+            return
+        product = build_product(card, detail)
+        self.storage.append(product, str(card["itemId"]))
