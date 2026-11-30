@@ -10,3 +10,4 @@ results/
 data/collect.log
 data/cards.jsonl
 data/cards_state.json
+data/collect2.log
