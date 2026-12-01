@@ -1,6 +1,7 @@
 """Работа с сайтом Gold Apple: Selenium, GIB-подпись и мягкий темп."""
 
 import math
+import socket
 import time
 from dataclasses import dataclass
 
@@ -93,13 +94,28 @@ class GoldAppleBrowser:
         session_limit: int = 250,
         delay: float = 0.6,
     ) -> None:
+        self.headless = headless
+        self.timeout = timeout
+        self.session_limit = session_limit
+        self.delay = delay
+        self.requests_done = 0
+        self._create_driver()
+
+    def _create_driver(self) -> None:
+        """Создаёт новый экземпляр Chrome (свежий профиль)."""
         options = Options()
         options.add_experimental_option("excludeSwitches", ["enable-automation"])
         options.add_experimental_option("useAutomationExtension", False)
         options.add_argument("--disable-blink-features=AutomationControlled")
         options.add_argument("--window-size=1366,900")
         options.add_argument("--lang=ru-RU")
-        if headless:
+        options.add_argument("--enable-features=DnsOverHttps")
+        options.add_argument("--dns-over-https-mode=secure")
+        options.add_argument("--dns-over-https-templates=https://dns.google/dns-query")
+        options.add_argument(
+            f"--host-resolver-rules=MAP goldapple.ru {self._catalog_ip()}"
+        )
+        if self.headless:
             options.add_argument("--headless=new")
 
         self.driver = webdriver.Chrome(options=options)
@@ -107,10 +123,14 @@ class GoldAppleBrowser:
         self.driver.execute_cdp_cmd(
             "Page.addScriptToEvaluateOnNewDocument", {"source": script}
         )
-        self.timeout = timeout
-        self.session_limit = session_limit
-        self.delay = delay
-        self.requests_done = 0
+
+    @staticmethod
+    def _catalog_ip() -> str:
+        """IP каталога: обход неработающего DNS роутера."""
+        try:
+            return socket.gethostbyname("goldapple.ru")
+        except OSError:
+            return "212.193.155.78"
 
     def open_catalog(self) -> None:
         """Открывает каталог и ждёт прохождения проверки устройства."""
@@ -125,8 +145,18 @@ class GoldAppleBrowser:
                 return
         raise RuntimeError("Не удалось пройти анти-бот проверку Gold Apple")
 
+    def restart(self) -> None:
+        """Полностью перезапускает браузер и проходит проверку заново."""
+        try:
+            self.driver.quit()
+        except Exception:
+            pass
+        time.sleep(5)
+        self._create_driver()
+        self.open_catalog()
+
     def refresh_session(self, attempts: int = 3) -> None:
-        """Перезагружает страницу и получает новую сессию GIB."""
+        """Перезагружает страницу, при неудаче перезапускает браузер."""
         last_error: Exception | None = None
         for attempt in range(attempts):
             try:
@@ -135,7 +165,13 @@ class GoldAppleBrowser:
             except RuntimeError as error:
                 last_error = error
                 time.sleep(20 * (attempt + 1))
-        raise RuntimeError(f"Не удалось обновить сессию: {last_error}")
+
+        try:
+            self.restart()
+        except Exception as error:
+            raise RuntimeError(
+                f"Не удалось обновить сессию: {last_error}; {error}"
+            ) from error
 
     def close(self) -> None:
         """Закрывает браузер."""
@@ -144,10 +180,7 @@ class GoldAppleBrowser:
     def _raw_fetch(
         self, requests: list[dict], concurrency: int
     ) -> list[FetchResult]:
-        prepared = [
-            {**request, "city": CITY_ID}
-            for request in requests
-        ]
+        prepared = [{**request, "city": CITY_ID} for request in requests]
         raw = self.driver.execute_async_script(
             FETCH_SCRIPT, prepared, concurrency, int(self.delay * 1000)
         )
@@ -202,10 +235,7 @@ class GoldAppleBrowser:
                     if log:
                         log(f"  не удалось обновить сессию: {error}")
 
-        return [
-            result or FetchResult(status=0, text="")
-            for result in results
-        ]
+        return [result or FetchResult(status=0, text="") for result in results]
 
     def fetch_subcategories(self, log=None) -> list[dict]:
         """Возвращает подкатегории «Парфюмерии» (id + название)."""
@@ -246,6 +276,7 @@ class GoldAppleBrowser:
         max_pages: int | None = None,
         on_batch=None,
         log=None,
+        on_page=None,
     ) -> list[dict]:
         """Собирает карточки товаров одной подкатегории."""
         request = {
@@ -280,6 +311,8 @@ class GoldAppleBrowser:
             for card in data["cards"]
             if card.get("product")
         ]
+        if on_page:
+            on_page(cards)
         if on_batch:
             on_batch(1, pages, len(cards))
 
@@ -288,11 +321,14 @@ class GoldAppleBrowser:
             result = self._fetch_many([request], 1, log=log)[0]
             payload = self._parse_json(result)
             if payload:
-                cards.extend(
+                page_cards = [
                     card["product"]
                     for card in payload["data"]["cards"]
                     if card.get("product")
-                )
+                ]
+                cards.extend(page_cards)
+                if on_page:
+                    on_page(page_cards)
             if on_batch:
                 on_batch(number, pages, len(cards))
 
