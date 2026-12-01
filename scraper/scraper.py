@@ -51,7 +51,7 @@ class GoldAppleScraper:
             )
             for card in cards:
                 cards_by_id.setdefault(str(card["itemId"]), card)
-            if self.card_cache:
+            if self.card_cache and max_pages is None:
                 self.card_cache.mark_completed(subcategory["id"])
             self.log(f"  уникальных товаров: {len(cards_by_id)}")
         return cards_by_id

@@ -2,6 +2,7 @@
 
 import argparse
 import sys
+from pathlib import Path
 
 from scraper.browser import GoldAppleBrowser
 from scraper.scraper import GoldAppleScraper
@@ -70,7 +71,12 @@ def main() -> None:
         print(f"Экспортировано {len(products)} товаров в {path}")
         return
 
-    card_cache = None if args.refresh_lists else CardCache("data/cards.jsonl")
+    card_cache = None
+    if not args.refresh_lists:
+        cache_path = Path(args.data).with_suffix(".cards.jsonl")
+        card_cache = CardCache(
+            cache_path, state_path=cache_path.with_suffix(".state.json")
+        )
     browser = GoldAppleBrowser(headless=args.headless, delay=args.delay)
     try:
         scraper = GoldAppleScraper(

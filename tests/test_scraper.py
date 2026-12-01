@@ -128,6 +128,20 @@ def test_scrape_uses_cache_without_fetching(tmp_path: Path) -> None:
     assert len(products) == len(cards)
 
 
+def test_scrape_marks_completed_only_for_full_run(tmp_path: Path) -> None:
+    cards = load_cards()
+    browser = FakeBrowser(cards, load_detail())
+    storage = ProgressStorage(tmp_path / "products.jsonl")
+    cache = CardCache(tmp_path / "cards.jsonl")
+    scraper = GoldAppleScraper(
+        browser, storage, log=lambda *args: None, card_cache=cache
+    )
+
+    scraper.scrape(max_pages=None)
+
+    assert cache.load_completed() == {"1000000057"}
+
+
 def test_scrape_skips_known_products(tmp_path: Path) -> None:
     cards = load_cards()
     browser = FakeBrowser(cards, load_detail())
