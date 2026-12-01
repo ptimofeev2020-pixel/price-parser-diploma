@@ -1,6 +1,7 @@
 """Работа с сайтом Gold Apple: Selenium, GIB-подпись и мягкий темп."""
 
 import math
+import socket
 import time
 from dataclasses import dataclass
 
@@ -108,6 +109,12 @@ class GoldAppleBrowser:
         options.add_argument("--disable-blink-features=AutomationControlled")
         options.add_argument("--window-size=1366,900")
         options.add_argument("--lang=ru-RU")
+        options.add_argument("--enable-features=DnsOverHttps")
+        options.add_argument("--dns-over-https-mode=secure")
+        options.add_argument("--dns-over-https-templates=https://dns.google/dns-query")
+        options.add_argument(
+            f"--host-resolver-rules=MAP goldapple.ru {self._catalog_ip()}"
+        )
         if self.headless:
             options.add_argument("--headless=new")
 
@@ -126,6 +133,14 @@ class GoldAppleBrowser:
         time.sleep(5)
         self._create_driver()
         self.open_catalog()
+
+    @staticmethod
+    def _catalog_ip() -> str:
+        """IP каталога: обход неработающего DNS роутера."""
+        try:
+            return socket.gethostbyname("goldapple.ru")
+        except OSError:
+            return "212.193.155.78"
 
     def open_catalog(self) -> None:
         """Открывает каталог и ждёт прохождения проверки устройства."""
